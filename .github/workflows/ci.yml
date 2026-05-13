@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.9', '3.10', '3.11', '3.12']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy scipy matplotlib
+          pip install jupyter plotly pandas
+
+      - name: Run core module tests
+        run: |
+          cd src
+          python -c "
+            from biophysics import BiophysicalKernel
+            from ode_system import RetrogradeCaODESystem
+            from utils import get_default_params
+            print('Imports OK')
+            k = BiophysicalKernel()
+            j = k.j_MCU(100e-9, 100e-9, -0.180)
+            assert j >= 0, 'MCU flux should be >= 0 at rest'
+            print('MCU test OK')
+            ode = RetrogradeCaODESystem(kernel=k)
+            y0 = ode.build_initial_state()
+            assert len(y0) == 16, 'Should have 16 state variables'
+            print(f'16 state variables OK: Ca_cyt={y0[1]*1e9:.0f}nM, Ca_matrix={y0[2]*1e9:.0f}nM')
+            sol = ode.solve(t_span=(0.0, 10.0), timescale='fast')
+            assert sol.success, 'Integration failed'
+            traj = ode.extract_trajectories(sol)
+            assert all(traj['Ca_cyt'] > 0), 'Ca_cyt went negative'
+            assert all(traj['V_mem'] > -0.5), 'V_mem too negative'
+            print(f'10s integration OK: {len(sol.t)} pts')
+            print('ALL TESTS PASSED')
+          "
+
+      - name: Test all 3 timescales
+        run: |
+          cd src
+          python -c "
+            from biophysics import BiophysicalKernel
+            from ode_system import RetrogradeCaODESystem
+            k = BiophysicalKernel()
+
+            # Fast
+            ode = RetrogradeCaODESystem(kernel=k)
+            sol = ode.solve(t_span=(0.0, 60.0), timescale='fast')
+            assert sol.success
+            print(f'Fast (60s): OK, {len(sol.t)} pts')
+
+            # Medium + slow feedback
+            ode2 = RetrogradeCaODESystem(kernel=k)
+            sol2 = ode2.solve(t_span=(0.0, 600.0), timescale='medium')
+            assert sol2.success
+            traj2 = ode2.extract_trajectories(sol2)
+            print(f'Medium (600s): OK, {len(sol2.t)} pts, V_mito={traj2[\"V_mito\"][-1]:.4f}')
+
+            # Slow + stimulus
+            pulse = lambda t: 5e-6 if 2 <= t <= 5 else 0
+            ode3 = RetrogradeCaODESystem(kernel=k)
+            sol3 = ode3.solve(t_span=(0.0, 600.0), timescale='slow', stimulus=pulse)
+            assert sol3.success
+            traj3 = ode3.extract_trajectories(sol3)
+            print(f'Slow (600s+stim): OK, MCU_expr={traj3[\"MCU_expr_dyn\"][-1]:.3f}')
+
+            print('ALL TIMESCALE TESTS PASSED')
+          "
+
+      - name: Verify concentration values
+        run: |
+          cd src
+          python -c "
+            from utils import Ca_cyt_rest, Ca_matrix_rest, Ca_er_rest, Ca_ext
+            assert Ca_cyt_rest == 100e-9, f'Ca_cyt_rest should be 100nM, got {Ca_cyt_rest}'
+            assert Ca_matrix_rest == 100e-9, f'Ca_matrix_rest should be 100nM, got {Ca_matrix_rest}'
+            assert Ca_er_rest == 500e-6, f'Ca_er_rest should be 500uM, got {Ca_er_rest}'
+            assert Ca_ext == 1.5e-3, f'Ca_ext should be 1.5mM, got {Ca_ext}'
+            print('Concentration values verified:')
+            print(f'  Ca_cyt_rest = {Ca_cyt_rest*1e9:.0f} nM')
+            print(f'  Ca_matrix_rest = {Ca_matrix_rest*1e9:.0f} nM')
+            print(f'  Ca_er_rest = {Ca_er_rest*1e6:.0f} uM')
+            print(f'  Ca_ext = {Ca_ext*1e3:.1f} mM')
+            print('ALL CONCENTRATIONS CORRECT')
+          "

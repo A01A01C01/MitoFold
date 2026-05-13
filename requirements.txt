@@ -1,0 +1,20 @@
+# MitoFold: Retrograde Calcium Resonance Tuning Engine
+
+# Core computation
+numpy>=1.24.0
+scipy>=1.11.0
+
+# Visualization
+matplotlib>=3.7.0
+plotly>=5.18.0
+pandas>=2.0.0
+
+# Web app
+streamlit>=1.30.0
+
+# Notebook support
+jupyter>=1.0.0
+ipywidgets>=8.0.0
+
+# Optional: spatial analysis
+# networkx>=3.0
